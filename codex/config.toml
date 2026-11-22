@@ -1,6 +1,6 @@
 approval_policy = "never"
 sandbox_mode = "danger-full-access"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 personality = "pragmatic"
 approvals_reviewer = "user"
@@ -25,6 +25,7 @@ hide_full_access_warning = true
 [features]
 multi_agent = true
 js_repl = false
+memories = false
 # The background server's socket lives under CODEX_HOME, which account
 # managers (cagents, Orca) nest too deep for a Unix socket path
 # (openai/codex#27765). Re-enable once that is fixed.
@@ -42,11 +43,12 @@ preventSleepWhileRunning = false
 keepRemoteControlAwakeWhilePluggedIn = false
 conversationDetailMode = "STEPS_COMMANDS"
 appearanceLightCodeThemeId = "raycast"
-appearanceDarkCodeThemeId = "vscode-plus"
+appearanceDarkCodeThemeId = "catppuccin"
 sansFontSize = 15
-codeFontSize = 13
+codeFontSize = 14
 notifications-dot-enabled = false
 open-local-url-in-target-preference = "external-browser"
+pagesFontSize = 15
 
 [desktop.appearanceLightChromeTheme]
 accent = "#ff6363"
@@ -66,20 +68,20 @@ diffRemoved = "#b12424"
 skill = "#9a1b6e"
 
 [desktop.appearanceDarkChromeTheme]
-accent = "#007acc"
+accent = "#cba6f7"
 accentSource = "custom"
 contrast = 50
-ink = "#d4d4d4"
+ink = "#cdd6f4"
 opaqueWindows = true
-surface = "#1e1e1e"
+surface = "#1e1e2e"
 
 [desktop.appearanceDarkChromeTheme.fonts]
 code = '"Droid Sans Mono SW"'
 
 [desktop.appearanceDarkChromeTheme.semanticColors]
-diffAdded = "#369432"
-diffRemoved = "#f44747"
-skill = "#000080"
+diffAdded = "#a6e3a1"
+diffRemoved = "#f38ba8"
+skill = "#cba6f7"
 
 [marketplaces.openai-bundled]
 source_type = "local"
@@ -126,10 +128,6 @@ BROWSER_USE_CODEX_APP_BUILD_FLAVOR = "prod"
 BROWSER_USE_CODEX_APP_VERSION = "26.930.41038"
 NODE_REPL_TRUSTED_SERVICES = '{"browser":"/home/marvin/.codex/plugins/cache/openai-bundled/browser/26.930.41038/scripts/browser-service.mjs"}'
 CODEX_CLI_PATH = "/usr/lib/chatgpt/resources/codex"
-
-[mcp_servers.cua_repl]
-command = "/usr/lib/chatgpt/ChatGPT"
-enabled = false
 
 [apps.connector_5f3c8c41a1e54ad7a76272c89e2554fa]
 enabled = false

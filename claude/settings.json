@@ -1,4 +1,5 @@
 {
+  "syncClaudeAiSkills": false,
   "env": {
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "DISABLE_AUTOUPDATER": "1"
@@ -70,6 +71,7 @@
       "../redact-agent-worktrees"
     ]
   },
+  "model": "opus",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -228,7 +230,8 @@
   },
   "enabledPlugins": {
     "rust-analyzer-lsp@claude-plugins-official": false,
-    "clangd-lsp@claude-plugins-official": false
+    "clangd-lsp@claude-plugins-official": false,
+    "pyright-lsp@claude-plugins-official": true
   },
   "feedbackDrafts": "off",
   "effortLevel": "high",
@@ -248,6 +251,7 @@
     "enabled": true,
     "mode": "hold"
   },
+  "autoMemoryEnabled": false,
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
   "theme": "dark",
