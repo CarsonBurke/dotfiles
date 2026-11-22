@@ -5,7 +5,7 @@ description: Use this for browser automation, as in when you need to control a b
 
 # Browser
 
-Use the system's default browser with the user's normal sign-ins, since it's already signed in and configured, rather than a harness's built-in browser pane or Claude in Chrome, unless the user names one of those. Use a dedicated background window so you don't interfere with the user's browsing.
+Prefer the system's default browser with the user's normal profile, since it's likely already signed in and configured. Use a dedicated background window so you don't interfere with the user's browsing.
 
 Run multiline Python through the `browser-harness` heredoc interface; helpers are pre-imported:
 
@@ -30,6 +30,8 @@ PY
 - Don't use `new_tab(...)` for isolated work, because Chrome may put a background tab in one of the user's windows instead of the task's.
 - When the state you need already exists in a window, as with live auth or debugging an app, find it with `list_tabs()` and `attach_tab(...)` to the matching URL or title. Reuse a window only in that case or when the user asks you to operate an already-open page, and don't inspect, navigate, or repurpose unrelated tabs. Chromium launched by another app works only if it exposes a CDP endpoint the harness can reach.
 - `attach_tab(...)` changes the target without focusing. Never call `Target.activateTarget`, OS-level application activation, or window-manager focus commands.
+- On Linux, any press in a page makes the browser take focus from the user. That includes `click_at_xy(...)` and raw mouse-down, touch or tap events, so the daemon refuses them for a browser on the user's desktop. To reach a control by keyboard, focus it with `js(...)`, then `press_key("Enter")`. Do this only where the key won't open a popup, sign-in window or file chooser, since those land on the user's desktop.
+- For pointer work, run `start_nested_browser("task-name")` as the first statement of its own script, then use `BU_NAME=task-name`. This browser runs in its own headless compositor with a separate profile, so it has none of the user's sign-ins. If the user needs to sign in there, stop it, start it again with `visible=True`, and ask them. Stop it with `stop_nested_browser("task-name")`.
 - A Playwright or Patchright browser controlled through `--remote-debugging-pipe` can't be attached. Confirm that from the harness connection status and target list, then use an explicit CDP or test seam or a dedicated harness window, and report the coverage gap.
 - Don't switch to OS-level focus, screenshots, keyboard injection, or window-manager commands for web content, and never mix them with harness actions in the same flow.
 - `new_window(...)` gives windows a temporary `[browser-harness]` title so platform window rules can recognize agent windows. Any no-focus rule should match only that marker, not windows the user opened.
@@ -53,12 +55,3 @@ browser-harness <<'PY'
 stop_remote_daemon("task-name")
 PY
 ```
-
-## macOS
-
-The Mac's runtime has no `new_window(...)` or `attach_tab(...)`, and Chromium blocks remote debugging on the normal profile there. So run every snippet through the dotfiles launcher, `"$HOME/Developer/repositories/dotfiles/bin/browser-harness"`, rather than bare `browser-harness`. It starts Helium, the default browser, headless on demand with a loopback-only CDP endpoint, in a dedicated profile rebuilt from the normal Helium profile's sign-ins at each start.
-
-- Open each task page with `new_tab(...)`, which creates a background target and returns its ID. Keep those IDs, move between them with `switch_tab(...)`, and close only those with `close_tab(...)`.
-- Nothing is visible, so check pages with `capture_screenshot()` and `page_info()`. At a login wall, ask the user to sign in in their normal Helium, then run `--stop` and retry so the next start copies the new sign-in.
-- The endpoint doesn't authenticate other local processes, so after sensitive work, when no other browser task is running, stop the browser with `--stop`. Run `--doctor` when the harness can't connect.
-- For an approved remote session, pass `--remote-admin` to the start and stop snippets and `--remote` with `BU_NAME` to the task snippet. `--remote` fails closed when no live remote daemon matches, so an expired session can't silently fall back to local Helium.

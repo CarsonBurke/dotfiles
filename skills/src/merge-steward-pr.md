@@ -5,7 +5,7 @@ description: Steward a pull request through review, fixes, pushes, and CI, then 
 
 # Merge Steward PR
 
-Steward the PR as below, then merge it.
+Steward the PR as below, either merge it or close it.
 
 <!-- include: steward-pr -->
 
