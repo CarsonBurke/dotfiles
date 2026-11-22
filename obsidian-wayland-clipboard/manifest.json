@@ -1,0 +1,9 @@
+{
+  "id": "wayland-clipboard",
+  "name": "Wayland Clipboard",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Publishes programmatic clipboard writes through wl-copy so Obsidian keeps seeing copies from other Wayland apps.",
+  "author": "marvin",
+  "isDesktopOnly": true
+}

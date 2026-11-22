@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$HOME/Documents/repositories/dotfiles/vesktop-wayland-clipboard/launch.py" "$@"
