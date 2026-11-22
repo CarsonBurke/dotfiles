@@ -265,8 +265,8 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
-// Start kded6 for StatusNotifierItem tray support, then launch the bar
-spawn-sh-at-startup "kded6 & sleep 0.3 && busctl --user call org.kde.kded6 /kded org.kde.kded6 loadModule s statusnotifierwatcher && exec /home/marvin/.cargo/bin/cosmicbar"
+// Launch the bar; its tray hosts its own StatusNotifierWatcher
+spawn-at-startup "/usr/bin/systemd-cat" "-t" "cosmicbar" "/home/marvin/.cargo/bin/cosmicbar"
 
 // Start walker service for fast app launching
 spawn-at-startup "/usr/bin/walker" "--gapplication-service"
@@ -379,18 +379,27 @@ window-rule {
     open-floating true
 }
 
+// Agent-driven windows belong here, out of view, so they never pull focus or
+// reshuffle the workspace in use. Mod+0 shows it. Named workspaces persist when
+// empty and sit at the top of their monitor's stack.
+workspace "agents" {
+    open-on-output "DP-2"
+}
+
 // Browser-harness supplies this title before its agent window is mapped, then
-// navigates normally. Keep only those agent-created Helium windows from taking
-// focus; manually opened browser windows retain Niri's default focus behavior.
+// navigates normally. Send only those agent-created Helium windows to the agents
+// workspace without focus; manually opened browser windows keep Niri's defaults.
 window-rule {
     match app-id="helium" title=r#"^\[browser-harness\]"#
+    open-on-workspace "agents"
     open-focused false
 }
 
 // Nested Niri sessions are automation sandboxes. Multiple sessions may start
-// concurrently; keep every outer window from taking host focus.
+// concurrently; keep every outer window on the agents workspace without focus.
 window-rule {
     match app-id="niri" title="^niri$"
+    open-on-workspace "agents"
     open-focused false
 }
 
@@ -592,6 +601,7 @@ binds {
     Mod+7 { focus-workspace 7; }
     Mod+8 { focus-workspace 8; }
     Mod+9 { focus-workspace 9; }
+    Mod+0 { focus-workspace "agents"; }
     Mod+Ctrl+1 { move-column-to-workspace 1; }
     Mod+Ctrl+2 { move-column-to-workspace 2; }
     Mod+Ctrl+3 { move-column-to-workspace 3; }
@@ -601,6 +611,7 @@ binds {
     Mod+Ctrl+7 { move-column-to-workspace 7; }
     Mod+Ctrl+8 { move-column-to-workspace 8; }
     Mod+Ctrl+9 { move-column-to-workspace 9; }
+    Mod+Ctrl+0 { move-column-to-workspace "agents"; }
 
     // Alternatively, there are commands to move just a single window:
     // Mod+Ctrl+1 { move-window-to-workspace 1; }

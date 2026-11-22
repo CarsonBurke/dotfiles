@@ -16,3 +16,7 @@ if command -q eza
     alias lt 'eza -aT --color=always --group-directories-first --icons=always'
     alias l. "eza -a | string match -r '^\\.'"
 end
+
+
+# Added by Antigravity CLI installer
+set -gx PATH "/home/marvin/.local/bin" $PATH
