@@ -40,3 +40,4 @@ through their arguments with `"$@"`.
 | `niri-terminal-at-editor` | Open a terminal at the focused editor's project. |
 | `orca-import-helium-cookies` | Import Helium cookies into Orca's browser profile. |
 | `remove-codex-base-plugins` | Remove the bundled Codex marketplace and its default plugins. |
+| `tailscale-redact-work` | Run Tailscale commands against the separate Redact connection; defaults to `status`. |

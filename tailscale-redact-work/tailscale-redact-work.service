@@ -1,0 +1,15 @@
+[Unit]
+Description=Tailscale connection for Redact SSH
+
+[Service]
+Type=simple
+StateDirectory=tailscale-redact-work
+StateDirectoryMode=0700
+RuntimeDirectory=tailscale-redact-work
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/tailscaled --tun=userspace-networking --state=%S/tailscale-redact-work/tailscaled.state --socket=%t/tailscale-redact-work/tailscaled.sock --port=0
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

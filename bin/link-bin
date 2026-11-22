@@ -45,6 +45,7 @@ if [[ "$(uname -s)" == "Linux" ]]; then
     niri-park-codex-voice-overlay
     niri-terminal-at-editor
     orca-import-helium-cookies
+    tailscale-redact-work
   )
 fi
 
