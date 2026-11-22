@@ -3,7 +3,19 @@ set -u
 
 readonly proxy_binary="${HOME}/.local/libexec/ivpn-optin-proxy"
 readonly listen_port="18080"
+# The proxy's path as /proc reports a process's executable.
+proxy_path="$(/usr/bin/readlink -f -- "$proxy_binary")" || proxy_path=$proxy_binary
+readonly proxy_path
+# Seconds to wait before enrolling the proxy again after an attempt that did
+# not start it, doubling per failure. The CLI gives up on the daemon after
+# about three minutes, but the daemon may still be working on the request, so
+# retrying at a fixed pace piles up requests.
+readonly retry_initial=5
+readonly retry_max=1800
 child_pid=""
+retry_delay=$retry_initial
+next_attempt=0
+waiting_for=""
 
 ivpn_ready() {
   local status
@@ -13,6 +25,34 @@ ivpn_ready() {
 
 port_is_listening() {
   [[ -n "$(/usr/bin/ss -H -ltn "sport = :${listen_port}" 2>/dev/null)" ]]
+}
+
+# Whether the split tunnel already runs the proxy, so that enrolling it again
+# would only start a second copy.
+proxy_in_split_tunnel() {
+  local line
+  while IFS= read -r line; do
+    [[ "$line" == *"] ${proxy_binary}" || "$line" == *"] ${proxy_binary} "* ]] && return 0
+  done < <(/usr/bin/ivpn splittun -status 2>/dev/null)
+  return 1
+}
+
+# Whether the daemon is still checking running processes (`ps -aux`) for an
+# earlier enrolment, such as one whose CLI timed out or was stopped. Some IVPN
+# releases never finish that check when a command line exceeds 64 KiB, and
+# each further request leaves another one spinning a CPU core.
+enrolment_pending() {
+  local daemon
+  daemon="$(/usr/bin/pgrep -o -x ivpn-service)" || return 1
+  /usr/bin/pgrep -x -P "$daemon" ps >/dev/null
+}
+
+# Logs why enrolment is waiting, once per reason.
+wait_for() {
+  if [[ "$waiting_for" != "$1" ]]; then
+    waiting_for=$1
+    echo "Waiting to enroll the proxy: $1"
+  fi
 }
 
 stop_child() {
@@ -27,27 +67,75 @@ trap 'stop_child; exit 0' TERM INT
 
 while true; do
   if port_is_listening; then
+    retry_delay=$retry_initial
+    next_attempt=0
+    waiting_for=""
     sleep 5
     continue
   fi
 
   if ! ivpn_ready; then
+    # A new connection starts afresh.
+    retry_delay=$retry_initial
+    next_attempt=0
     sleep 5
     continue
   fi
 
+  # Backing off after a failed attempt, which logged when it ends.
+  if (( SECONDS < next_attempt )); then
+    sleep 5
+    continue
+  fi
+
+  if enrolment_pending; then
+    wait_for "the IVPN daemon is still handling an earlier split-tunnel request (if it never finishes, restart ivpn-service)"
+    sleep 5
+    continue
+  fi
+
+  if proxy_in_split_tunnel; then
+    wait_for "the proxy is already in the split tunnel but not yet listening"
+    sleep 5
+    continue
+  fi
+
+  waiting_for=""
+  # On success the CLI replaces itself with the proxy.
   /usr/bin/ivpn splittun -appadd "$proxy_binary" &
   child_pid=$!
+  started=false
+  stopped=false
 
   while kill -0 "$child_pid" 2>/dev/null; do
+    if [[ "$(/usr/bin/readlink "/proc/${child_pid}/exe" 2>/dev/null)" == "$proxy_path" ]]; then
+      started=true
+    fi
     if ! ivpn_ready; then
       stop_child
+      stopped=true
       break
     fi
     sleep 5
   done
 
-  wait "$child_pid" 2>/dev/null || true
-  child_pid=""
-  sleep 2
+  status=0
+  if [[ -n "$child_pid" ]]; then
+    wait "$child_pid" 2>/dev/null
+    status=$?
+    child_pid=""
+  fi
+
+  if $started; then
+    retry_delay=$retry_initial
+    sleep 2
+  elif $stopped; then
+    sleep 2
+  else
+    # A timeout may still have been applied, so the next pass checks the
+    # split tunnel and any pending request before enrolling again.
+    echo "The proxy did not start (exit ${status}); retrying in ${retry_delay}s at the earliest"
+    next_attempt=$(( SECONDS + retry_delay ))
+    retry_delay=$(( retry_delay * 2 > retry_max ? retry_max : retry_delay * 2 ))
+  fi
 done
