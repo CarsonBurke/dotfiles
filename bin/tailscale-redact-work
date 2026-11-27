@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-runtime_dir="${XDG_RUNTIME_DIR:?Run this command from a Linux user session with XDG_RUNTIME_DIR set}"
+# Agent and cron shells may not set XDG_RUNTIME_DIR; systemd uses this path.
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 if (($# == 0)); then
   set -- status
