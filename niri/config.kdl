@@ -386,19 +386,33 @@ workspace "agents" {
     open-on-output "DP-2"
 }
 
-// Browser-harness supplies this title before its agent window is mapped, then
-// navigates normally. Send only those agent-created Helium windows to the agents
-// workspace without focus; manually opened browser windows keep Niri's defaults.
+// Windows that agents and automation open land on the agents workspace, unfocused.
 window-rule {
-    match app-id="helium" title=r#"^\[browser-harness\]"#
-    open-on-workspace "agents"
-    open-focused false
-}
+    // Browser-harness windows open on a placeholder page titled
+    // "[browser-harness] <id>", and the harness holds navigation until the
+    // window maps, so this keeps them unfocused. Niri picks the workspace
+    // earlier, at the initial configure, while Helium still titles the window
+    // "Untitled", so the harness moves it here over IPC after it maps. Helium
+    // windows opened by hand keep Niri's defaults.
+    match app-id="helium" title=r#"^(🐴 )?\[browser-harness\]"#
 
-// Nested Niri sessions are automation sandboxes. Multiple sessions may start
-// concurrently; keep every outer window on the agents workspace without focus.
-window-rule {
+    // Nested Niri sessions are automation sandboxes, and several may start at once.
     match app-id="niri" title="^niri$"
+
+    // Chromium and Chrome are only ever driven here, never browsed by hand
+    // (that's Helium): Playwright's and Puppeteer's bundled Chromium, Redact's
+    // patched Chromium (all "chromium-browser"), Arch's /usr/bin/chromium
+    // ("chromium") and Google Chrome over CDP ("google-chrome"). Case-insensitive
+    // to catch X11 WM classes such as "Chromium-browser" through Xwayland.
+    // Chromium --app windows get their own app-id, so they aren't matched.
+    match app-id=r#"(?i)^(chromium(-browser)?|google-chrome(-stable|-beta|-unstable|-for-testing)?)$"#
+
+    // Electron names a Wayland window after its package, so Redact and Warden
+    // run from the repo (dev servers, e2e, Playwright's _electron) show up as
+    // "redact-electron-bootstrap", "redact-e2e-tests" and so on. The installed
+    // AppImages are "Redact" and "Warden", so they aren't matched.
+    match app-id=r#"^redact-"#
+
     open-on-workspace "agents"
     open-focused false
 }
