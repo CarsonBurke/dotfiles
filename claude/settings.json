@@ -4,6 +4,7 @@
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "DISABLE_AUTOUPDATER": "1"
   },
+  "attribution": false,
   "permissions": {
     "allow": [
       "Bash(bun add:*)",
