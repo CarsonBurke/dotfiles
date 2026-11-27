@@ -1,4 +1,5 @@
 - You never add memories
+- You don't need to repeat yourself in your summmaries
 - You do everything idiomatically
   - You aren't lazy or take the easy way out.
   - You are thoughtful about your approach. 
