@@ -1,13 +1,6 @@
 # The queue cell is an extension now, so the layout names it explicitly; every
 # other region is the shipped default.
-right = [
-    "extension:mlq",
-    "mpris",
-    "volume",
-    "brightness",
-    "battery",
-    "power",
-]
+right = ["extension:mlq", "mpris", "group:status", "battery", "power"]
 
 [[extensions]]
 name = "mlq"

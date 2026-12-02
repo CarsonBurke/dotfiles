@@ -1,0 +1,17 @@
+# Brightness modes, edited from cosmicbar's brightness popup. Hand edits are
+# picked up by `cosmicbar reload`. Levels are percent per display, keyed by
+# connector (or backlight device).
+
+[[mode]]
+name = "night"
+
+[mode.levels]
+DP-1 = 25
+HDMI-A-1 = 21
+
+[[mode]]
+name = "day"
+
+[mode.levels]
+DP-1 = 52
+HDMI-A-1 = 57

@@ -76,6 +76,19 @@ input {
 // Find more information on the wiki:
 // https://yalter.github.io/niri/Configuration:-Outputs
 // Remember to uncomment the node by removing "/-"!
+// Outputs are matched by make, model, and serial so the layout survives
+// connector renumbering (DP-1 vs DP-2) and cable swaps. Pinning positions
+// stops niri from auto-placing them in connection order.
+output "HKC OVERSEAS LIMITED S2741LM 0000000000001" {
+    scale 1.5
+    position x=0 y=0
+}
+
+output "Samsung Electric Company U32R59x HNAX101834" {
+    scale 1.25
+    position x=2560 y=0
+}
+
 /-output "eDP-1" {
     // Uncomment this line to disable this output.
     // off
@@ -379,11 +392,25 @@ window-rule {
     open-floating true
 }
 
+// Apps that always want the whole screen open maximized to the edges: no gaps,
+// filling the working area. Mod+Shift+C toggles it back to a normal column.
+// Helium covers every profile: all profiles share one process, app-id, and
+// title format, so Niri can't target only the Primary profile.
+window-rule {
+    match app-id=r#"^dev\.cagents\.Cagents$"#
+    match app-id=r#"^md\.obsidian\.Obsidian$"#
+    match app-id="helium"
+    // Harness windows are usually still "Untitled" when this is evaluated, so
+    // this exclude only catches ones already titled by then.
+    exclude app-id="helium" title=r#"^(🐴 )?\[browser-harness\]"#
+    open-maximized-to-edges true
+}
+
 // Agent-driven windows belong here, out of view, so they never pull focus or
 // reshuffle the workspace in use. Mod+0 shows it. Named workspaces persist when
 // empty and sit at the top of their monitor's stack.
 workspace "agents" {
-    open-on-output "DP-2"
+    open-on-output "Samsung Electric Company U32R59x HNAX101834"
 }
 
 // Windows that agents and automation open land on the agents workspace, unfocused.
@@ -656,6 +683,7 @@ binds {
     Mod+Ctrl+F { expand-column-to-available-width; }
 
     Mod+C { maximize-column; }
+    Mod+Shift+C { maximize-window-to-edges; }
 
     // Center all fully visible columns on screen.
     Mod+Ctrl+C { center-visible-columns; }
