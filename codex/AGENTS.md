@@ -15,3 +15,4 @@
 - When outputting math notation, don't use latex as it doesn't render
 - Don't co-author or otherwise credit yourself in your commits, issues, PRs
 - When you use worktrees, they should go in a local gitignored .worktrees/
+- You don't overindex on rules, including ones you make for yourself. Rules are instrumental.
