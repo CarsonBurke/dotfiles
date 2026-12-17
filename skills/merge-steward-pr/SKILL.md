@@ -19,6 +19,8 @@ Own the PR up to merge readiness, which includes fixing, committing, pushing, an
 
 Bring the PR, or the current branch against its real base, to where a senior reviewer would approve it. Subagents help with partitioning scope, rethinking the design, hunting defects, and the final review.
 
+Run a subagent whose result you wait on, such as the final review, in the foreground. When you are a subagent yourself, a background subagent's result goes to the top-level session instead of you, and you wait for a result that never arrives.
+
 - Infer intent from the ticket, the PR body, and the diff, and state the scope and exclusions.
 - Picture the best implementation of that intent and judge the actual changes against it, which shows both what's missing and what doesn't belong.
 - Changes outside the scope either go, when accidental or low value, or move to their own worktree, with a ticket when they're worth tracking.
@@ -64,4 +66,4 @@ The description is for a reviewer deciding how to review and whether to merge. S
 
 ## Merge after stewardship
 
-The merge gate is a thorough subagent review of the final head that approves with no findings. That review stands in for human approval, so overriding the repository's review requirements to merge is fine. Merge with `gh pr merge --match-head-commit` pinned to the current head SHA that review approved, so nothing lands unreviewed.
+The merge gate is a thorough subagent review of the final head that approves with no findings. That review stands in for human approval, so overriding the repository's review requirements to merge is fine. Merge with `gh pr merge --match-head-commit` pinned to the current head SHA that review approved, so nothing lands unreviewed. When the merge overrides a required review or status, first comment on the PR with the gate review's verdict, the head SHA it approved, and what it checked, so the override is on record where reviewers look.
