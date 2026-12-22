@@ -1,0 +1,257 @@
+#!/usr/bin/python3 -I
+"""Keep the GNOME login keyring unlocked without a desktop login.
+
+`seal` re-keys the login keyring with a random password and encrypts that
+password with systemd-creds, bound to this machine and user, so the account
+password is never stored. `run` is the keyring-autounlock.service entry point:
+it starts the Secret Service daemon, unlocks the login collection, and unlocks
+it again whenever the daemon restarts or the collection is locked.
+"""
+
+import getpass
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+BUS_NAME = "org.freedesktop.secrets"
+SERVICE_PATH = "/org/freedesktop/secrets"
+SERVICE_INTERFACE = "org.freedesktop.Secret.Service"
+GNOME_KEYRING_INTERFACE = "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface"
+COLLECTION_PATH = "/org/freedesktop/secrets/collection/login"
+DENIED_ERROR = "org.gnome.keyring.Error.Denied"
+CREDENTIAL_NAME = "login-keyring-password"
+SERVICE_UNIT = "keyring-autounlock.service"
+CALL_TIMEOUT_MS = 30_000
+DAEMON_RESTART_DELAY_SECONDS = 2
+RETRY_DELAY_SECONDS = 30
+EXIT_WRONG_PASSWORD = 3
+
+
+class WrongPassword(Exception):
+    pass
+
+
+def main() -> int:
+    command = sys.argv[1] if len(sys.argv) == 2 else None
+    if command == "run":
+        return run()
+    if command == "seal":
+        return seal()
+    print("usage: keyring-autounlock run|seal", file=sys.stderr)
+    return 2
+
+
+def run() -> int:
+    credentials = os.environ.get("CREDENTIALS_DIRECTORY")
+    if not credentials:
+        log(f"CREDENTIALS_DIRECTORY is unset; run this through {SERVICE_UNIT}")
+        return 1
+    password = (Path(credentials) / CREDENTIAL_NAME).read_bytes()
+    connection = Gio.bus_get_sync(Gio.BusType.SESSION)
+    loop = GLib.MainLoop()
+    outcome = {"status": 0}
+
+    def unlock_or_stop() -> bool:
+        try:
+            if unlock(connection, password):
+                log("Unlocked the login keyring")
+        except WrongPassword:
+            log("The sealed password no longer unlocks the login keyring; run `keyring-autounlock seal` again")
+            outcome["status"] = EXIT_WRONG_PASSWORD
+            loop.quit()
+        except GLib.Error as error:
+            log(f"Could not unlock the login keyring, retrying in {RETRY_DELAY_SECONDS}s: {error.message}")
+            GLib.timeout_add_seconds(RETRY_DELAY_SECONDS, unlock_or_stop)
+        return GLib.SOURCE_REMOVE
+
+    def start_daemon() -> bool:
+        connection.call(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "StartServiceByName",
+            GLib.Variant("(su)", (BUS_NAME, 0)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            CALL_TIMEOUT_MS,
+            None,
+            on_daemon_started,
+        )
+        return GLib.SOURCE_REMOVE
+
+    def on_daemon_started(source: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
+        try:
+            source.call_finish(result)
+        except GLib.Error as error:
+            log(f"Could not start the Secret Service, retrying in {RETRY_DELAY_SECONDS}s: {error.message}")
+            GLib.timeout_add_seconds(RETRY_DELAY_SECONDS, start_daemon)
+
+    def on_collection_changed(_connection, _sender, _path, _interface, _signal, parameters) -> None:
+        if parameters.unpack()[0] == COLLECTION_PATH:
+            unlock_or_stop()
+
+    connection.signal_subscribe(
+        BUS_NAME,
+        SERVICE_INTERFACE,
+        "CollectionChanged",
+        SERVICE_PATH,
+        None,
+        Gio.DBusSignalFlags.NONE,
+        on_collection_changed,
+    )
+    Gio.bus_watch_name_on_connection(
+        connection,
+        BUS_NAME,
+        Gio.BusNameWatcherFlags.AUTO_START,
+        lambda _connection, _name, _owner: unlock_or_stop(),
+        lambda _connection, _name: GLib.timeout_add_seconds(DAEMON_RESTART_DELAY_SECONDS, start_daemon),
+    )
+    loop.run()
+    return outcome["status"]
+
+
+def unlock(connection: Gio.DBusConnection, password: bytes) -> bool:
+    if not is_locked(connection):
+        return False
+    with plain_session(connection) as session:
+        call_with_password(
+            connection,
+            "UnlockWithMasterPassword",
+            GLib.Variant("(o(oayays))", (COLLECTION_PATH, (session, b"", password, "text/plain"))),
+        )
+    if is_locked(connection):
+        raise WrongPassword
+    return True
+
+
+def is_locked(connection: Gio.DBusConnection) -> bool:
+    reply = connection.call_sync(
+        BUS_NAME,
+        COLLECTION_PATH,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        GLib.Variant("(ss)", ("org.freedesktop.Secret.Collection", "Locked")),
+        GLib.VariantType("(v)"),
+        Gio.DBusCallFlags.NONE,
+        CALL_TIMEOUT_MS,
+        None,
+    )
+    return reply.unpack()[0]
+
+
+class plain_session:
+    def __init__(self, connection: Gio.DBusConnection) -> None:
+        self.connection = connection
+        self.path = ""
+
+    def __enter__(self) -> str:
+        reply = call(
+            self.connection,
+            SERVICE_INTERFACE,
+            "OpenSession",
+            GLib.Variant("(sv)", ("plain", GLib.Variant("s", ""))),
+        )
+        self.path = reply.unpack()[1]
+        return self.path
+
+    def __exit__(self, *_exception) -> None:
+        try:
+            self.connection.call_sync(
+                BUS_NAME,
+                self.path,
+                "org.freedesktop.Secret.Session",
+                "Close",
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                CALL_TIMEOUT_MS,
+                None,
+            )
+        except GLib.Error as error:
+            log(f"Could not close the Secret Service session: {error.message}")
+
+
+def call_with_password(connection: Gio.DBusConnection, method: str, parameters: GLib.Variant) -> None:
+    try:
+        call(connection, GNOME_KEYRING_INTERFACE, method, parameters)
+    except GLib.Error as error:
+        if Gio.DBusError.get_remote_error(error) == DENIED_ERROR:
+            raise WrongPassword from error
+        raise
+
+
+def call(connection: Gio.DBusConnection, interface: str, method: str, parameters: GLib.Variant) -> GLib.Variant:
+    return connection.call_sync(
+        BUS_NAME,
+        SERVICE_PATH,
+        interface,
+        method,
+        parameters,
+        None,
+        Gio.DBusCallFlags.NONE,
+        CALL_TIMEOUT_MS,
+        None,
+    )
+
+
+def seal() -> int:
+    connection = Gio.bus_get_sync(Gio.BusType.SESSION)
+    current = getpass.getpass("Current login keyring password: ").encode()
+    sealed = secrets.token_urlsafe(32).encode()
+    credential = sealed_credential_path()
+    subprocess.run(["systemctl", "--user", "stop", SERVICE_UNIT], check=True)
+    try:
+        rekey(connection, current, sealed)
+    except WrongPassword:
+        print("That password does not open the login keyring; nothing changed.", file=sys.stderr)
+        return 1
+    credential.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    encrypt = subprocess.run(
+        ["systemd-creds", "--user", f"--name={CREDENTIAL_NAME}", "encrypt", "-", str(credential)],
+        input=sealed,
+    )
+    if encrypt.returncode != 0:
+        rekey(connection, sealed, current)
+        print("Could not seal the new password; restored the previous keyring password.", file=sys.stderr)
+        return 1
+    subprocess.run(["systemctl", "--user", "restart", SERVICE_UNIT], check=True)
+    print(f"Re-keyed the login keyring and sealed its new password to {credential}")
+    return 0
+
+
+def sealed_credential_path() -> Path:
+    store = subprocess.run(
+        ["systemd-path", "user-credential-store-encrypted"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(store) / CREDENTIAL_NAME
+
+
+def rekey(connection: Gio.DBusConnection, current: bytes, new: bytes) -> None:
+    unlock(connection, current)
+    with plain_session(connection) as session:
+        call_with_password(
+            connection,
+            "ChangeWithMasterPassword",
+            GLib.Variant(
+                "(o(oayays)(oayays))",
+                (COLLECTION_PATH, (session, b"", current, "text/plain"), (session, b"", new, "text/plain")),
+            ),
+        )
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

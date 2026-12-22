@@ -1,0 +1,16 @@
+[Unit]
+Description=Keep the login keyring unlocked without a desktop login
+ConditionPathExists=%E/credstore.encrypted/login-keyring-password
+StartLimitIntervalSec=5min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+LoadCredentialEncrypted=login-keyring-password
+ExecStart=%h/.local/bin/keyring-autounlock run
+Restart=on-failure
+RestartSec=10s
+RestartPreventExitStatus=3
+
+[Install]
+WantedBy=default.target

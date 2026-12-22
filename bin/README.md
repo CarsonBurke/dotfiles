@@ -40,4 +40,5 @@ through their arguments with `"$@"`.
 | `niri-terminal-at-editor` | Open a terminal at the focused editor's project. |
 | `orca-import-helium-cookies` | Import Helium cookies into Orca's browser profile. |
 | `remove-codex-base-plugins` | Remove the bundled Codex marketplace and its default plugins. |
+| `keyring-autounlock` | Re-key the login keyring with a sealed random password (`seal`) and keep it unlocked without a desktop login (`run`, from `keyring-autounlock.service`). |
 | `tailscale-redact-work` | Run Tailscale commands against the separate Redact connection; defaults to `status`. |

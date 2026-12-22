@@ -4,6 +4,7 @@
 See [bin/README.md](bin/README.md) for the executable scripts and model aliases.
 See [skills/README.md](skills/README.md) for skill sources, composition, and generation.
 See [tailscale-redact-work/README.md](tailscale-redact-work/README.md) for Redact SSH alongside a personal tailnet.
+See [keyring-autounlock/README.md](keyring-autounlock/README.md) for unlocking the login keyring over SSH.
 
 ## Setup on a new machine
 
