@@ -76,7 +76,6 @@
       "../redact-agent-worktrees"
     ]
   },
-  "model": "opus",
   "hooks": {
     "UserPromptSubmit": [
       {
