@@ -31,6 +31,7 @@ through their arguments with `"$@"`.
 | `beyond-all-reason` | Launch the Beyond All Reason AppImage with the engine on native Wayland and the largest-VRAM Mesa GPU; the user `beyondallreason.desktop` entry runs it. |
 | `bw-redact` | Use a separate Bitwarden CLI profile for Redact. |
 | `codex-config-filter` | Keep machine-local Codex state out of tracked config. |
+| `dotfiles-sync` | Push this checkout and fast-forward every machine to it over SSH, keeping each one's local edits. |
 | `helium-harness` | Run browser-harness against a headless Helium profile seeded with Helium's sign-ins; the browser skill drives the web through it. |
 | `hkc-8bpc-edid` | Run with sudo: load an 8-bit copy of the HKC monitor's EDID so its DP link fits HBR2 instead of failing at HBR3 (`install`, `live`, `status`, `uninstall`). The EDID is in `firmware/edid/`. |
 | `install` | Link this checkout into `$HOME`: configs, commands, user units. See the top-level README. |

@@ -25,6 +25,7 @@ commands=(
   codexluna
   codexsol
   commits-push
+  dotfiles-sync
   helium-harness
   ompastra
   ompcheap

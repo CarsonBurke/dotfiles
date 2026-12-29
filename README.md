@@ -24,6 +24,10 @@ is safe.
 To track another app, move its config directory into the repo root, add a
 line to the `links` list in `bin/install`, and run it.
 
+To bring every machine to the same commit, commit and run `dotfiles-sync`. It
+pushes, then fast-forwards the others over SSH and relinks commands and skills.
+A machine whose local edits would conflict is left untouched and reported.
+
 Per-machine files are kept beside the config they belong to but untracked:
 
 - `sunsetr/geo.toml` holds the coordinates for geo mode. Create it empty, then

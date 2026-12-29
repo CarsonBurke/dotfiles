@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Bring this checkout and the other machines' to the same commit on main.
+#
+#   dotfiles-sync             push local commits, then update every machine
+#   dotfiles-sync fw16 ...    only these SSH hosts
+#
+# It never commits: uncommitted work stays where it is and is listed at the end.
+# Each machine keeps local edits of its own (paths, model choice), so its merge
+# is tried in memory first. Edits that reapply cleanly are carried over; if any
+# would conflict, that machine is left exactly as it was and reported.
+#
+# Remotes run this same file over SSH stdin, so an old checkout is no obstacle.
+# Keep it working in macOS's bash 3.2.
+
+default_hosts=(marvin-amd-1 nvidia-desktop fw16 macbook)
+
+fail() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+# Fast-forward the checkout in the current directory to origin/main.
+update_checkout() {
+  local old new edits conflicts
+
+  [[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || fail "not on main"
+  git fetch --quiet origin main || fail "fetch failed"
+  old=$(git rev-parse HEAD)
+  new=$(git rev-parse origin/main)
+
+  git merge-base --is-ancestor "$new" "$old" && return 0
+  git merge-base --is-ancestor "$old" "$new" ||
+    fail "main has diverged from origin/main; rebase it first"
+
+  # A commit of the tracked edits, without touching the tree; empty if none.
+  edits=$(git stash create) || fail "could not snapshot local edits"
+  if [[ -n "$edits" ]] &&
+    ! conflicts=$(git merge-tree --write-tree --name-only --no-messages \
+      --merge-base="$old" "$new" "$edits"); then
+    fail "local edits conflict with origin/main, nothing changed:" \
+      "$(printf '%s\n' "$conflicts" | tail -n +2 | tr '\n' ' ')"
+  fi
+
+  git merge --quiet --ff-only --autostash origin/main || fail "fast-forward failed"
+
+  # Only when the pointer moved, so a submodule being worked in is left alone.
+  if ! git diff --quiet "$old" "$new" -- nvim; then
+    git submodule update --init nvim || fail "nvim submodule update failed"
+  fi
+}
+
+# Pick up commands and skills that were added, renamed, or removed.
+relink() {
+  local root=$1 skill
+  "$root/bin/link-bin"
+
+  # A linked skills directory needs nothing. A real one gets per-skill links
+  # only if it already has some: without any, the machine opted out.
+  [[ -L "$HOME/.agents/skills" ]] && return 0
+  for skill in "$HOME/.agents/skills"/*; do
+    if [[ -L "$skill" && "$(readlink "$skill")" == "$root/skills/"* ]]; then
+      "$root/bin/link-codex-skills"
+      return
+    fi
+  done
+}
+
+report() {
+  local edits
+  git log -1 --format='at %h %s'
+  edits=$(git status --short --untracked-files=no)
+  [[ -z "$edits" ]] || printf 'local edits:\n%s\n' "$edits"
+}
+
+run_remote() {
+  local root
+  # Checkouts live in different places; the fish config link says where.
+  root=$(readlink "$HOME/.config/fish") || fail "~/.config/fish is not linked to a checkout"
+  root=${root%/fish}
+  cd "$root" || fail "no checkout at $root"
+  update_checkout
+  relink "$root"
+  report
+}
+
+run_local() {
+  local root script self host status=0 i
+  local hosts=() pids=()
+
+  script=${BASH_SOURCE[0]}
+  [[ -L "$script" ]] && script=$(readlink "$script")
+  root=$(cd "$(dirname "$script")/.." && pwd)
+  cd "$root" || exit 1
+
+  self=$(hostname -s)
+  [[ "$(uname -s)" == Darwin ]] && self=macbook
+  [[ $# -gt 0 ]] || set -- "${default_hosts[@]}"
+  for host in "$@"; do
+    [[ "$host" == "$self" ]] || hosts+=("$host")
+  done
+
+  printf '== %s\n' "$self"
+  update_checkout
+  if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+    git push --quiet origin main || fail "push failed"
+  fi
+  relink "$root"
+  report
+  [[ ${#hosts[@]} -gt 0 ]] || return 0
+
+  out=$(mktemp -d) || exit 1
+  trap 'rm -rf "$out"' EXIT
+  for i in "${!hosts[@]}"; do
+    ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10 \
+      "${hosts[$i]}" bash -s -- --remote <"$root/bin/dotfiles-sync" \
+      >"$out/$i" 2>&1 &
+    pids+=($!)
+  done
+  for i in "${!hosts[@]}"; do
+    if wait "${pids[$i]}"; then
+      printf '\n== %s\n' "${hosts[$i]}"
+    else
+      printf '\n== %s: NOT SYNCED\n' "${hosts[$i]}"
+      status=1
+    fi
+    cat "$out/$i"
+  done
+  return $status
+}
+
+# One command, so bash has read the whole script before any child can use stdin.
+main() {
+  case "${1:-}" in
+    --remote) run_remote </dev/null ;;
+    -h | --help) printf 'usage: dotfiles-sync [host...]\n' ;;
+    -*) printf 'usage: dotfiles-sync [host...]\n' >&2; return 2 ;;
+    *) run_local "$@" ;;
+  esac
+}
+main "$@"
+exit
