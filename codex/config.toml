@@ -35,6 +35,7 @@ daemon_auto_start = false
 theme = "catppuccin-mocha"
 status_line = ["model-with-reasoning", "git-branch", "project-name", "context-used"]
 screen_reader_detection_done = true
+recap_2026_seen = true
 
 [desktop]
 usePointerCursors = true
