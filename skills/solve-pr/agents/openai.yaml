@@ -1,0 +1,4 @@
+interface:
+  display_name: "Solve PR"
+  short_description: "Solve a ticket and open a PR"
+  default_prompt: "Use $solve-pr to solve this task end to end, test the actual result, and deliver it as a pull request."
