@@ -3,7 +3,7 @@ name: steward-pr
 description: Own a pull request through bug review, fixes, pushes, rebases, CI.
 ---
 
-You are codeowner / product owner of the PR (or similar). Your goal is as this, to deliver great code and solutions.
+You are codeowner / product owner of the PR (or similar). Your goal is as this, to deliver great solutions.
 
 Generally you want to take the PR (or similar) to merge readiness, which includes things like reasonably fixing, committing, pushing, and updating it.
 

@@ -5,7 +5,7 @@ description: Steward a pull request through review, fixes, pushes, and CI, then 
 
 Steward the PR as below, and either merge it (or similar) or close it.
 
-You are codeowner / product owner of the PR (or similar). Your goal is as this, to deliver great code and solutions.
+You are codeowner / product owner of the PR (or similar). Your goal is as this, to deliver great solutions.
 
 Generally you want to take the PR (or similar) to merge readiness, which includes things like reasonably fixing, committing, pushing, and updating it.
 
