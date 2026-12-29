@@ -1,3 +1,5 @@
 .worktrees/
 __pycache__/
 *.py[cod]
+# Per-machine fish config; see README.
+fish/conf.d/*.local.fish

@@ -8,17 +8,46 @@ See [keyring-autounlock/README.md](keyring-autounlock/README.md) for unlocking t
 
 ## Setup on a new machine
 
-The config directories are symlinked straight into place, so the apps write
-their runtime state directly into this working tree:
+    git clone --recurse-submodules https://github.com/CarsonBurke/dotfiles
+    dotfiles/bin/install              # --dry-run to preview
 
-    ~/.claude       -> claude
-    ~/.codex        -> codex
-    ~/.agents/skills -> skills
-    ~/.omp          -> omp
-    ~/.config/fish  -> fish
-    ~/.config/nvim  -> nvim
-    ~/.config/cosmic -> cosmic
-    ~/.config/cosmicbar -> cosmicbar
+`bin/install` is the source of truth for what goes where. It symlinks each
+config directory whole into `~/.config` (or `~`), so apps write their runtime
+state straight into this working tree and atomic saves don't replace a link
+with a private copy. It also links the skills into `~/.agents/skills` and the
+typed commands into `~/.local/bin`, links the user units in `systemd/`, enables
+the portable ones (plus Elephant's generated unit, which walker needs), and
+registers the codex config filter. It never overwrites: an existing path at a target is
+reported and left alone, so move it into the repo or aside and rerun. Rerunning
+is safe.
+
+To track another app, move its config directory into the repo root, add a
+line to the `links` list in `bin/install`, and run it.
+
+Per-machine files are kept beside the config they belong to but untracked:
+
+- `sunsetr/geo.toml` holds the coordinates for geo mode. Create it empty, then
+  run `sunsetr geo` to fill it.
+- `fish/conf.d/*.local.fish`, e.g. `nvidia-prime.local.fish` exporting
+  `__NV_PRIME_RENDER_OFFLOAD=1`, `__GLX_VENDOR_LIBRARY_NAME=nvidia` and
+  `__VK_LAYER_NV_optimus=NVIDIA_only` on a hybrid-GPU machine whose displays
+  hang off the iGPU. Keep host-specific exports out of `fish_variables`: it is
+  shared, so a universal `--export` lands on every machine.
+- `environment.d/*.local.conf`, e.g. `cagents.local.conf` with
+  `CAGENTS_BUILD_REMOTE=local` on a machine that builds cagents itself.
+- `~/.gitconfig` takes `git config --global` writes, which git sends there
+  whenever it exists; shared settings live in `git/config`. The installer
+  creates it.
+- `gtk-3.0/bookmarks`, the file chooser's sidebar.
+
+`swaylock/config` uses swaylock-effects options (blur, clock, indicator);
+install `swaylock-effects` rather than plain `swaylock`, which rejects them.
+
+Hardware- or account-specific units are linked but not enabled. Enable them
+where they apply:
+
+    systemctl --user enable --now ram-rgb-off.service    # ENE DRAM RGB, via OpenRGB
+    systemctl --user enable --now tailscale-redact-work.service  # see its README
 
 COSMIC stores the active dark theme in `cosmic/com.system76.CosmicTheme.Dark/v2/`
 and its editable settings in `cosmic/com.system76.CosmicTheme.Dark.Builder/v2/`.
@@ -29,7 +58,7 @@ Codex user skills use the standard `~/.agents/skills` location. Do not link
 `~/.codex/skills` to this repository: Codex owns `$CODEX_HOME/skills`.
 Bundled system skills are disabled in `codex/config.toml`.
 
-Register the codex config filter once per machine, from the repo root:
+`bin/install` registers the codex config filter; by hand, from the repo root:
 
     git config filter.codex-config.clean  'bin/codex-config-filter clean %f'
     git config filter.codex-config.smudge 'bin/codex-config-filter smudge %f'

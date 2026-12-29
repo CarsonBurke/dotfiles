@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Wire this checkout into $HOME. Idempotent: rerun after pulling or after adding
+# an entry below. Config directories are linked whole, so apps that save with
+# an atomic rename keep writing into the working tree instead of replacing a
+# per-file link with a private copy.
+#
+# Never clobbers: an existing file, directory, or foreign link at a target is
+# left alone with a warning. Move it into the repo (or aside) and rerun.
+#
+#   bin/install            link everything for this platform
+#   bin/install --dry-run  print what would change
+
+dry_run=false
+case "${1:-}" in
+  -n | --dry-run) dry_run=true ;;
+  "") ;;
+  *)
+    printf 'usage: %s [--dry-run]\n' "${0##*/}" >&2
+    exit 2
+    ;;
+esac
+
+dotfiles_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+units_changed=false
+is_linux=false
+[[ "$(uname -s)" == "Linux" ]] && is_linux=true
+
+# "<repo path> <path under $HOME>"
+links=(
+  "claude .claude"
+  "codex .codex"
+  "omp .omp"
+  "fish .config/fish"
+  "nvim .config/nvim"
+  "git .config/git"
+)
+
+if $is_linux; then
+  links+=(
+    "cosmic .config/cosmic"
+    "cosmicbar .config/cosmicbar"
+    "niri .config/niri"
+    "kitty .config/kitty"
+    "walker .config/walker"
+    "elephant .config/elephant"
+    "mako .config/mako"
+    "swaylock .config/swaylock"
+    "sunsetr .config/sunsetr"
+    "environment.d .config/environment.d"
+    "gtk-3.0 .config/gtk-3.0"
+    "gtk-4.0 .config/gtk-4.0"
+    "Kvantum .config/Kvantum"
+  )
+fi
+
+# User units linked into ~/.config/systemd/user. Only units that are safe on
+# any machine are enabled here; hardware- or account-specific ones are linked
+# so `systemctl --user enable --now <unit>` works, and documented in README.
+units=(
+  systemd/appimages-update.service
+  systemd/appimages-update.timer
+  systemd/ram-rgb-off.service
+  systemd/niri.service.d/50-memory.conf
+  tailscale-redact-work/tailscale-redact-work.service
+)
+enable_units=(
+  appimages-update.timer
+)
+
+run() {
+  if $dry_run; then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+# link <absolute source> <absolute target>; returns 1 when nothing changed.
+link() {
+  local source=$1 target=$2
+
+  if [[ ! -e "$source" ]]; then
+    printf 'warning: missing in repo, skipping: %s\n' "$source" >&2
+    return 1
+  fi
+
+  if [[ -L "$target" ]]; then
+    [[ "$(readlink "$target")" == "$source" ]] ||
+      printf 'warning: preserving conflicting link: %s -> %s\n' \
+        "$target" "$(readlink "$target")" >&2
+    return 1
+  fi
+
+  if [[ -e "$target" ]]; then
+    printf 'warning: preserving existing path: %s\n' "$target" >&2
+    return 1
+  fi
+
+  if $dry_run; then
+    printf 'would link %s -> %s\n' "$target" "$source"
+  else
+    mkdir -p "$(dirname "$target")"
+    ln -s "$source" "$target"
+    printf 'linked %s -> %s\n' "$target" "$source"
+  fi
+}
+
+for entry in "${links[@]}"; do
+  read -r source target <<<"$entry"
+  link "$dotfiles_root/$source" "$HOME/$target" || true
+done
+
+# git/config is shared through ~/.config/git. Git sends `git config --global`
+# writes to ~/.gitconfig whenever it exists, so keep one as the untracked home
+# for machine-local settings (safe.directory, maintenance repos, LFS, ...)
+# instead of letting them land in this public repo.
+if [[ ! -e "$HOME/.gitconfig" ]]; then
+  if $dry_run; then
+    printf 'would create %s\n' "$HOME/.gitconfig"
+  else
+    printf '# Machine-local git settings. Shared ones: ~/.config/git/config.\n' \
+      >"$HOME/.gitconfig"
+    printf 'created %s\n' "$HOME/.gitconfig"
+  fi
+fi
+
+# Skills: link the whole directory, unless another installer (Orca) already
+# owns ~/.agents/skills as a real directory, in which case link each skill in.
+if [[ -d "$HOME/.agents/skills" && ! -L "$HOME/.agents/skills" ]]; then
+  run "$dotfiles_root/bin/link-codex-skills"
+else
+  link "$dotfiles_root/skills" "$HOME/.agents/skills" || true
+fi
+
+run "$dotfiles_root/bin/link-bin"
+
+# Codex rewrites per-machine trust state into its config; see README.
+if git -C "$dotfiles_root" rev-parse --git-dir >/dev/null 2>&1 &&
+  [[ "$(git -C "$dotfiles_root" config --get filter.codex-config.clean || true)" \
+    != 'bin/codex-config-filter clean %f' ]]; then
+  run git -C "$dotfiles_root" config filter.codex-config.clean 'bin/codex-config-filter clean %f'
+  run git -C "$dotfiles_root" config filter.codex-config.smudge 'bin/codex-config-filter smudge %f'
+fi
+
+if $is_linux && command -v systemctl >/dev/null; then
+  unit_dir="$HOME/.config/systemd/user"
+  for unit in "${units[@]}"; do
+    # Drop-ins keep their <unit>.d directory; units link by file name.
+    target=${unit##*/}
+    [[ "$unit" == */*.d/* ]] && target="$(basename "$(dirname "$unit")")/$target"
+    link "$dotfiles_root/$unit" "$unit_dir/$target" && units_changed=true
+  done
+
+  # Under sudo/su, SSH without lingering, or a container there is no user
+  # manager to talk to; the units are linked and get picked up at next login.
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    printf 'warning: no systemd user manager; rerun from a login session to enable units\n' >&2
+    exit 0
+  fi
+
+  $units_changed && run systemctl --user daemon-reload
+
+  for unit in "${enable_units[@]}"; do
+    systemctl --user --quiet is-enabled "$unit" 2>/dev/null ||
+      run systemctl --user enable --now "$unit"
+  done
+
+  # Elephant generates its own unit; walker needs the service running.
+  if command -v elephant >/dev/null &&
+    ! systemctl --user --quiet is-enabled elephant.service 2>/dev/null; then
+    run elephant service enable
+  fi
+fi

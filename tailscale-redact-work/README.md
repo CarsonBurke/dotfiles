@@ -18,12 +18,11 @@ tailscale-redact-work ping owarch
 
 ## Install
 
-Install Tailscale and run these commands from this directory:
+Install Tailscale. `bin/install` links the command and the unit; link the SSH
+include from this directory:
 
 ```sh
-../bin/link-bin
-mkdir -p ~/.config/systemd/user ~/.ssh/config.d
-ln -s "$PWD/tailscale-redact-work.service" ~/.config/systemd/user/tailscale-redact-work.service
+mkdir -p ~/.ssh/config.d
 ln -s "$PWD/ssh.conf" ~/.ssh/config.d/redact-work.conf
 ```
 
@@ -36,7 +35,6 @@ Include config.d/redact-work.conf
 Start the service:
 
 ```sh
-systemctl --user daemon-reload
 systemctl --user enable --now tailscale-redact-work.service
 ```
 
