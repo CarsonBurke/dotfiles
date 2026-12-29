@@ -2,23 +2,41 @@
 
 set -euo pipefail
 
-readonly cdp_url="http://127.0.0.1:9223"
-# Helium is the default browser. Chromium refuses remote debugging on its
-# normal profile, so automation runs in a dedicated Helium profile seeded from
-# the normal one's sign-ins. Same app, so the copied cookies decrypt.
-readonly browser_app="/Applications/Helium.app"
-readonly browser_binary="$browser_app/Contents/MacOS/Helium"
-readonly source_profile_dir="$HOME/Library/Application Support/net.imput.helium"
-readonly profile_dir="$HOME/Library/Application Support/browser-harness/helium-profile"
+readonly cdp_port=9223
+readonly cdp_url="http://127.0.0.1:$cdp_port"
 readonly harness_python="$HOME/.local/share/uv/tools/browser-harness/bin/python"
 readonly requested_bu_name="${BU_NAME:-}"
 
 platform="$(uname -s)"
 readonly platform
 
+# Helium is the default browser. Chromium refuses remote debugging on its
+# normal profile, so automation runs in a dedicated Helium profile seeded from
+# the normal one's sign-ins. Same app and keyring, so the copied cookies decrypt.
+case "$platform" in
+  Darwin)
+    browser_launcher="/Applications/Helium.app/Contents/MacOS/Helium"
+    source_profile_dir="$HOME/Library/Application Support/net.imput.helium"
+    profile_dir="$HOME/Library/Application Support/browser-harness/helium-profile"
+    ;;
+  Linux)
+    browser_launcher="$HOME/AppImages/helium.appimage"
+    source_profile_dir="${XDG_CONFIG_HOME:-$HOME/.config}/net.imput.helium"
+    profile_dir="${XDG_DATA_HOME:-$HOME/.local/share}/browser-harness/helium-profile"
+    ;;
+  *)
+    printf 'Unsupported platform: %s\n' "$platform" >&2
+    exit 1
+    ;;
+esac
+readonly browser_launcher source_profile_dir profile_dir
+readonly start_lock_dir="$profile_dir.lock"
+
 export BH_TELEMETRY=0
 auto_named_daemon=false
 harness_pid=""
+profile_listener_pid=""
+holds_start_lock=false
 if [[ -z "${BU_NAME:-}" && -n "${CODEX_THREAD_ID:-}" ]]; then
   readonly sanitized_thread_id="${CODEX_THREAD_ID//[^[:alnum:]._-]/_}"
   export BU_NAME="codex-$sanitized_thread_id-$$"
@@ -30,22 +48,63 @@ browser_is_ready() {
     "$cdp_url/json/version" >/dev/null 2>&1
 }
 
+listener_pids() {
+  if [[ "$platform" == "Darwin" ]]; then
+    lsof -nP -tiTCP:"$cdp_port" -sTCP:LISTEN || true
+  else
+    ss -Hltnp "sport = :$cdp_port" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true
+  fi
+}
+
+listens_on_loopback() {
+  local pid="$1"
+
+  if [[ "$platform" == "Darwin" ]]; then
+    lsof -nP -a -p "$pid" -iTCP@127.0.0.1:"$cdp_port" -sTCP:LISTEN >/dev/null
+  else
+    ss -Hltnp "src 127.0.0.1 and sport = :$cdp_port" | grep -q "pid=$pid,"
+  fi
+}
+
+# The AppImage runs Helium from a per-launch mount, so on Linux the listener is
+# recognized by its executable's path inside that mount.
+is_helium_process() {
+  local pid="$1"
+  local command="$2"
+
+  if [[ "$platform" == "Darwin" ]]; then
+    [[ "$command" == "$browser_launcher"* ]]
+  else
+    [[ "$(readlink "/proc/$pid/exe")" == */opt/helium/helium ]]
+  fi
+}
+
+process_command() {
+  local pid="$1"
+
+  if [[ "$platform" == "Darwin" ]]; then
+    ps -p "$pid" -o command=
+  else
+    tr '\0' ' ' <"/proc/$pid/cmdline"
+  fi
+}
+
 endpoint_belongs_to_profile() {
   local listener_pid
   local listener_command
 
   while IFS= read -r listener_pid; do
-    listener_command="$(ps -p "$listener_pid" -o command=)"
-    if [[ "$listener_command" == "$browser_binary"* ]] &&
+    listener_command="$(process_command "$listener_pid")"
+    if is_helium_process "$listener_pid" "$listener_command" &&
       [[ "$listener_command" == *"--user-data-dir=$profile_dir"* ]] &&
       [[ "$listener_command" == *"--remote-debugging-address=127.0.0.1"* ]] &&
-      [[ "$listener_command" == *"--remote-debugging-port=9223"* ]] &&
+      [[ "$listener_command" == *"--remote-debugging-port=$cdp_port"* ]] &&
       [[ "$listener_command" != *"--remote-allow-origins="* ]] &&
-      lsof -nP -a -p "$listener_pid" \
-        -iTCP@127.0.0.1:9223 -sTCP:LISTEN >/dev/null; then
+      listens_on_loopback "$listener_pid"; then
+      profile_listener_pid="$listener_pid"
       return 0
     fi
-  done < <(lsof -nP -tiTCP:9223 -sTCP:LISTEN)
+  done < <(listener_pids)
 
   return 1
 }
@@ -53,22 +112,10 @@ endpoint_belongs_to_profile() {
 run_doctor() {
   local failed=false
 
-  if [[ "$platform" != "Darwin" ]]; then
-    if [[ -x "$harness_python" ]]; then
-      printf 'ok: browser-harness runtime: %s\n' "$harness_python"
-      printf 'ok: platform uses browser-harness native browser discovery: %s\n' \
-        "$platform"
-      return
-    fi
-    printf 'error: browser-harness runtime is missing: %s\n' \
-      "$harness_python" >&2
-    return 1
-  fi
-
-  if [[ -x "$browser_binary" ]]; then
-    printf 'ok: Helium executable: %s\n' "$browser_binary"
+  if [[ -x "$browser_launcher" ]]; then
+    printf 'ok: Helium executable: %s\n' "$browser_launcher"
   else
-    printf 'error: Helium executable is missing: %s\n' "$browser_binary" >&2
+    printf 'error: Helium executable is missing: %s\n' "$browser_launcher" >&2
     failed=true
   fi
 
@@ -87,8 +134,9 @@ run_doctor() {
         "$cdp_url" >&2
       failed=true
     fi
-  elif lsof -nP -iTCP:9223 -sTCP:LISTEN >/dev/null; then
-    printf 'error: port 9223 is listening but does not expose a CDP endpoint\n' >&2
+  elif [[ -n "$(listener_pids)" ]]; then
+    printf 'error: port %s is listening but does not expose a CDP endpoint\n' \
+      "$cdp_port" >&2
     failed=true
   elif pgrep -f -- "--user-data-dir=$profile_dir" >/dev/null; then
     printf 'error: dedicated Helium is running without its CDP endpoint\n' >&2
@@ -124,23 +172,48 @@ seed_profile() {
   chmod 600 "$profile_dir/Local State" "$profile_dir/Default/Cookies"
 }
 
-stop_browser() {
-  local listener_pid
-  local stopped=false
+# Serializes starting and stopping, so one invocation can't reseed the profile
+# under a browser another just started, or use it before its probe finishes.
+# mkdir is atomic on both platforms; a lock whose holder died is reclaimed.
+acquire_start_lock() {
+  local holder_pid
 
+  mkdir -p "$(dirname "$start_lock_dir")"
+  for _ in {1..300}; do
+    if mkdir "$start_lock_dir" 2>/dev/null; then
+      printf '%s\n' "$$" >"$start_lock_dir/pid"
+      holds_start_lock=true
+      return
+    fi
+    holder_pid="$(cat "$start_lock_dir/pid" 2>/dev/null || true)"
+    if [[ -n "$holder_pid" ]] && ! kill -0 "$holder_pid" 2>/dev/null; then
+      rm -rf "$start_lock_dir"
+      continue
+    fi
+    sleep 0.1
+  done
+  printf 'Timed out waiting for another helium-harness to start or stop Helium.\n' >&2
+  exit 1
+}
+
+release_start_lock() {
+  if [[ "$holds_start_lock" == "true" ]]; then
+    rm -rf "$start_lock_dir"
+    holds_start_lock=false
+  fi
+}
+
+stop_browser() {
   if ! browser_is_ready; then
     printf 'Dedicated Helium is already stopped.\n'
     return
   fi
   if ! endpoint_belongs_to_profile; then
-    printf 'Refusing to stop an unexpected process on port 9223.\n' >&2
+    printf 'Refusing to stop an unexpected process on port %s.\n' "$cdp_port" >&2
     return 1
   fi
 
-  while IFS= read -r listener_pid; do
-    kill -TERM "$listener_pid"
-    stopped=true
-  done < <(lsof -nP -tiTCP:9223 -sTCP:LISTEN)
+  kill -TERM "$profile_listener_pid"
 
   for _ in {1..100}; do
     if ! browser_is_ready; then
@@ -153,9 +226,7 @@ stop_browser() {
     printf 'Dedicated Helium did not stop cleanly.\n' >&2
     return 1
   fi
-  if [[ "$stopped" == "true" ]]; then
-    printf 'Dedicated Helium stopped.\n'
-  fi
+  printf 'Dedicated Helium stopped.\n'
 }
 
 if [[ "${1:-}" == "--doctor" ]]; then
@@ -164,10 +235,8 @@ if [[ "${1:-}" == "--doctor" ]]; then
 fi
 
 if [[ "${1:-}" == "--stop" ]]; then
-  if [[ "$platform" != "Darwin" ]]; then
-    printf '%s\n' '--stop is only available for the dedicated macOS Helium profile.' >&2
-    exit 1
-  fi
+  acquire_start_lock
+  trap release_start_lock EXIT
   stop_browser
   exit
 fi
@@ -226,17 +295,13 @@ case "${1:-}" in
     ;;
 esac
 
-if [[ "$platform" != "Darwin" ]]; then
-  "$harness_python" -m browser_harness.run "$@"
-  exit
-fi
-
 # Invoked through the EXIT trap.
 # shellcheck disable=SC2329
 cleanup_auto_daemon() {
   local command_status=$?
 
   trap - EXIT
+  release_start_lock
   if [[ -n "$harness_pid" ]] && kill -0 "$harness_pid" 2>/dev/null; then
     kill -TERM "$harness_pid" 2>/dev/null || true
     wait "$harness_pid" 2>/dev/null || true
@@ -265,14 +330,16 @@ handle_launcher_signal() {
 trap 'handle_launcher_signal INT 130' INT
 trap 'handle_launcher_signal TERM 143' TERM
 
+acquire_start_lock
+
 if browser_is_ready && ! endpoint_belongs_to_profile; then
-  printf 'Port 9223 is already used by a different debugging browser.\n' >&2
+  printf 'Port %s is already used by a different debugging browser.\n' "$cdp_port" >&2
   exit 1
 fi
 
 if ! browser_is_ready; then
-  if [[ ! -x "$browser_binary" ]]; then
-    printf 'Helium is not installed at %s\n' "$browser_app" >&2
+  if [[ ! -x "$browser_launcher" ]]; then
+    printf 'Helium is not installed at %s\n' "$browser_launcher" >&2
     exit 1
   fi
 
@@ -285,10 +352,10 @@ if ! browser_is_ready; then
   seed_profile
   # Headless, so no window can take focus. A headed instance also drops the
   # copied cookies it cannot decrypt, while a headless one keeps them.
-  nohup "$browser_binary" \
+  nohup "$browser_launcher" \
     "--user-data-dir=$profile_dir" \
     "--remote-debugging-address=127.0.0.1" \
-    "--remote-debugging-port=9223" \
+    "--remote-debugging-port=$cdp_port" \
     --headless=new \
     --window-size=1440,1000 \
     --no-default-browser-check \
@@ -310,7 +377,25 @@ if ! browser_is_ready; then
   # A daemon from before this start is attached to a browser that is gone.
   BU_CDP_URL="$cdp_url" "$harness_python" -m browser_harness.run --reload \
     >/dev/null 2>&1 || true
+  # Helium's built-in content blocker aborts every request until it has loaded
+  # its filter lists, which the freshly seeded profile does on each start, so
+  # the first navigation would fail. Navigate to the endpoint's own loopback
+  # page until one commits.
+  if ! BU_CDP_URL="$cdp_url" "$harness_python" -m browser_harness.run \
+    >/dev/null <<PROBE; then
+import time
+deadline = time.monotonic() + 15
+while cdp("Page.navigate", url="$cdp_url/json/version").get("errorText"):
+    if time.monotonic() > deadline:
+        raise SystemExit(1)
+    time.sleep(0.25)
+goto_url("about:blank")
+PROBE
+    printf 'Helium kept aborting navigations after it started.\n' >&2
+    exit 1
+  fi
 fi
+release_start_lock
 
 export BU_CDP_URL="$cdp_url"
 exec 3<&0
