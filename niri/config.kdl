@@ -297,8 +297,18 @@ spawn-at-startup "/home/marvin/Documents/unorganized/total-power-use" "daemon" "
 // cannot tell it apart from the main Codex window when it opens.
 spawn-at-startup "/usr/bin/systemd-cat" "-t" "niri-park-codex-voice-overlay" "/home/marvin/Documents/repositories/dotfiles/bin/niri-park-codex-voice-overlay"
 
+// amdgpu gives up on a DP link when the monitor isn't ready at boot or resume,
+// leaving it black while niri thinks it's on; retrain it by toggling the output.
+spawn-at-startup "/usr/bin/systemd-cat" "-t" "niri-retrain-dp-links" "/home/marvin/Documents/repositories/dotfiles/bin/niri-retrain-dp-links"
+
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
+
+// Run Xwayland in its own systemd scope rather than inside niri.service, so
+// its memory is attributed and OOM-killed separately from the compositor.
+xwayland-satellite {
+    path "/home/marvin/Documents/repositories/dotfiles/bin/niri-xwayland-satellite"
+}
 
 hotkey-overlay {
     // Uncomment this line to disable the "Important Hotkeys" pop-up at startup.

@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Retrain a DisplayPort link amdgpu gave up on, so the monitor gets a picture.
+
+When a DP monitor comes up (boot, resume, a monitor waking from standby)
+amdgpu trains the link right after hotplug. Some monitors are not ready yet:
+clock recovery fails on lane 0 at every rate and lane count, the kernel logs
+
+    amdgpu 0000:73:00.0: [drm] enabling link 1 failed: 15
+
+and never tries again (drm/amd#2359). The connector stays "connected" and niri
+keeps the output on, so nothing above the kernel notices that the panel is
+black. Turning the output off and on again in niri does a fresh modeset, and by
+then the monitor answers.
+
+This follows the kernel log for that line and does that toggle, waiting a
+moment first and backing off if it fails again. The log names the link by its
+index in the display core, which is the order the driver creates its
+connectors in, so it maps to the device's connectors sorted by `connector_id`.
+A connector that is disconnected or that niri has off is left alone.
+
+Failures from before this starts are covered by reading the log from niri's own
+start, and the journal cursor of the last one handled is kept in the runtime
+directory per niri instance, so a restart neither misses nor repeats one.
+"""
+
+import json
+import os
+import re
+import selectors
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+FAILURE = re.compile(r"^amdgpu (\S+): \[drm\] enabling link (\d+) failed")
+# Seconds to wait before each retrain of the same output, while it keeps
+# failing; after the last it is left for a person to look at.
+BACKOFF = (2.0, 4.0, 8.0, 15.0, 30.0)
+# A retrain counts as having worked once its output stays quiet this long.
+SETTLE = 60.0
+# Between turning an output off and on again.
+OFF_FOR = 1.0
+# How long to keep asking niri to turn an output back on after a retrain. The
+# monitor can drop off the bus while it is off, and niri does not reliably
+# apply an "on" it gets while the connector is gone, which would leave the
+# output off for good.
+RESTORE_FOR = 30.0
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def niri_pid() -> int | None:
+    # niri names its socket niri.<display>.<pid>.sock.
+    match = re.search(r"\.(\d+)\.sock$", os.environ.get("NIRI_SOCKET", ""))
+    return int(match.group(1)) if match else None
+
+
+def process_start(pid: int) -> float | None:
+    """The wall-clock time `pid` started, from /proc."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        boot = next(
+            float(line.split()[1])
+            for line in Path("/proc/stat").read_text().splitlines()
+            if line.startswith("btime ")
+        )
+    except (OSError, StopIteration):
+        return None
+    # The comm field can hold spaces; fields after it are fixed.
+    ticks = int(stat.rsplit(")", 1)[1].split()[19])
+    return boot + ticks / os.sysconf("SC_CLK_TCK")
+
+
+def connector(slot: str, link: int) -> str | None:
+    """The DRM connector name (`DP-4`) of `link` on the PCI device `slot`."""
+    drm = Path("/sys/bus/pci/devices") / slot / "drm"
+    try:
+        card = next(path.name for path in drm.iterdir() if re.fullmatch(r"card\d+", path.name))
+    except (OSError, StopIteration):
+        return None
+    connectors = []
+    for path in Path("/sys/class/drm").glob(f"{card}-*"):
+        name = path.name.removeprefix(f"{card}-")
+        if name.startswith("Writeback"):
+            continue
+        try:
+            connectors.append((int((path / "connector_id").read_text()), name, path))
+        except (OSError, ValueError):
+            continue
+    connectors.sort()
+    if link >= len(connectors):
+        return None
+    _, name, path = connectors[link]
+    try:
+        if (path / "status").read_text().strip() != "connected":
+            return None
+    except OSError:
+        return None
+    return name
+
+
+def niri_enabled(name: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["niri", "msg", "--json", "outputs"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        output = json.loads(result.stdout).get(name)
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return False
+    return bool(output and output.get("logical"))
+
+
+def set_output(name: str, state: str) -> None:
+    subprocess.run(["niri", "msg", "output", name, state], timeout=5, check=True)
+
+
+def retrain(name: str) -> None:
+    try:
+        set_output(name, "off")
+        time.sleep(OFF_FOR)
+    finally:
+        # Never leave the output off, whatever happened turning it off.
+        restore(name)
+
+
+def restore(name: str) -> None:
+    """Turn `name` on, and keep at it until niri shows it on or time runs out."""
+    deadline = time.monotonic() + RESTORE_FOR
+    while True:
+        try:
+            set_output(name, "on")
+        except (subprocess.SubprocessError, OSError) as error:
+            log(f"{name}: turning it on failed: {error}")
+        time.sleep(1.0)
+        if niri_enabled(name):
+            return
+        if time.monotonic() >= deadline:
+            log(f"{name}: still off {RESTORE_FOR:.0f}s after retraining; giving up")
+            return
+
+
+class Healer:
+    def __init__(self) -> None:
+        # Per output: retrains done since it last settled, when the next is
+        # due, and when it last failed.
+        self.attempts: dict[str, int] = {}
+        self.due: dict[str, float] = {}
+        self.failed_at: dict[str, float] = {}
+
+    def failed(self, name: str) -> None:
+        now = time.monotonic()
+        if now - self.failed_at.get(name, -SETTLE) >= SETTLE:
+            self.attempts[name] = 0
+        self.failed_at[name] = now
+        attempts = self.attempts.get(name, 0)
+        if attempts >= len(BACKOFF):
+            log(f"{name}: link still fails after {attempts} retrains; leaving it")
+            return
+        # One failure line per modeset, but coalesce any burst into one retrain.
+        self.due.setdefault(name, now + BACKOFF[attempts])
+
+    def timeout(self) -> float | None:
+        if not self.due:
+            return None
+        return max(0.0, min(self.due.values()) - time.monotonic())
+
+    def run_due(self) -> None:
+        now = time.monotonic()
+        for name in [name for name, at in self.due.items() if at <= now]:
+            del self.due[name]
+            if not niri_enabled(name):
+                log(f"{name}: niri has it off; not retraining")
+                continue
+            self.attempts[name] = self.attempts.get(name, 0) + 1
+            log(f"{name}: retraining the link (attempt {self.attempts[name]})")
+            try:
+                retrain(name)
+            except (subprocess.SubprocessError, OSError) as error:
+                log(f"{name}: retrain failed: {error}")
+
+
+def main() -> int:
+    pid = niri_pid()
+    if pid is None:
+        log("NIRI_SOCKET is not set; run this inside niri")
+        return 1
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    state = runtime / f"niri-retrain-dp-links.{pid}.cursor"
+
+    healer = Healer()
+    while True:
+        command = [
+            "journalctl",
+            "--dmesg",
+            "--follow",
+            "--output=json",
+            "--grep=enabling link [0-9]+ failed",
+        ]
+        cursor = state.read_text().strip() if state.exists() else ""
+        if cursor:
+            command.append(f"--after-cursor={cursor}")
+        else:
+            started = process_start(pid)
+            command.append(f"--since=@{int(started)}" if started else "--lines=0")
+        began = time.monotonic()
+        journal = subprocess.Popen(command, stdout=subprocess.PIPE)
+        assert journal.stdout is not None
+        fd = journal.stdout.fileno()
+        selector = selectors.DefaultSelector()
+        selector.register(fd, selectors.EVENT_READ)
+        # Split lines ourselves from raw reads: a buffered reader takes more
+        # than a line off the pipe, and select would not see what it holds.
+        pending = b""
+        # The cursor of the last failure read, saved once nothing it asked for
+        # is still waiting, so a restart replays a failure it never acted on.
+        unsaved: str | None = None
+        try:
+            while True:
+                if selector.select(healer.timeout()):
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    *lines, pending = (pending + chunk).split(b"\n")
+                    for line in lines:
+                        unsaved = handle(line, healer) or unsaved
+                healer.run_due()
+                if unsaved and not healer.due:
+                    save(state, unsaved)
+                    unsaved = None
+        finally:
+            selector.close()
+            journal.kill()
+            journal.wait()
+        if cursor and journal.returncode not in (0, -9) and time.monotonic() - began < 5:
+            # Most likely a cursor journald no longer knows; start from niri's
+            # start instead of failing the same way forever.
+            log("journalctl rejected the saved cursor; dropping it")
+            state.unlink(missing_ok=True)
+        log("journalctl exited; restarting it")
+        time.sleep(5)
+
+
+def handle(line: bytes, healer: Healer) -> str | None:
+    """Act on one journal entry, and return its cursor."""
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    message = entry.get("MESSAGE")
+    match = FAILURE.match(message) if isinstance(message, str) else None
+    if match:
+        name = connector(match.group(1), int(match.group(2)))
+        log(f"{match.group(0)} ({name or 'no connected output'})")
+        if name:
+            healer.failed(name)
+    cursor = entry.get("__CURSOR")
+    return cursor if isinstance(cursor, str) else None
+
+
+def save(state: Path, cursor: str) -> None:
+    temporary = state.with_suffix(".tmp")
+    temporary.write_text(cursor)
+    os.replace(temporary, state)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

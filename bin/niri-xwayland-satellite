@@ -1,0 +1,16 @@
+#!/bin/sh
+# niri starts xwayland-satellite (and with it Xwayland) on demand, as a child
+# in niri.service. Memory an X client makes Xwayland hold is then charged to
+# the compositor, so systemd-oomd attributes it to niri.service and kills the
+# whole session. Run it in its own scope instead: a runaway Xwayland is then
+# reported and killed on its own, taking only X11 windows with it.
+#
+# A scope runs the command in place, so niri's listening sockets and the PID
+# it supervises are unchanged. Without a user manager, run it directly.
+if systemctl --user show-environment >/dev/null 2>&1; then
+  exec systemd-run --user --scope --quiet --collect \
+    --unit="app-niri-xwayland-satellite-$$" \
+    --description="Xwayland for niri (xwayland-satellite)" \
+    -- xwayland-satellite "$@"
+fi
+exec xwayland-satellite "$@"
