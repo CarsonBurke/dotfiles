@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Update every AppImage in ~/AppImages that embeds update information, in place.
+# appimageupdatetool fetches only changed blocks (zsync) and verifies the result
+# against the release's .zsync checksum before replacing the file. A running
+# instance keeps its mounted old image until it restarts.
+set -uo pipefail
+
+dir="${APPIMAGES_DIR:-$HOME/AppImages}"
+tool="$dir/appimageupdatetool.appimage"
+status=0
+shopt -s nocaseglob
+
+if [[ ! -x "$tool" ]]; then
+  printf 'error: missing %s\n' "$tool" >&2
+  exit 1
+fi
+
+for image in "$dir"/*.appimage; do
+  [[ -x "$image" ]] || continue
+  name="$(basename "$image")"
+
+  # The type-2 runtime prints its embedded update information without network.
+  if [[ -z "$("$image" --appimage-updateinformation 2>/dev/null)" ]]; then
+    continue
+  fi
+
+  # --check-for-update exits 0 when current, 1 when an update exists.
+  "$tool" --check-for-update "$image" >/dev/null 2>&1
+  case $? in
+    0) printf '%s: up to date\n' "$name" ;;
+    1)
+      printf '%s: updating\n' "$name"
+      if "$tool" --overwrite "$image"; then
+        rm -f "$image.zs-old"
+        printf '%s: updated\n' "$name"
+      else
+        printf 'error: %s: update failed\n' "$name" >&2
+        status=1
+      fi
+      ;;
+    *)
+      printf 'error: %s: update check failed\n' "$name" >&2
+      status=1
+      ;;
+  esac
+done
+
+exit "$status"

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Log WiFi link health: gateway/internet RTT every second; radio stats and
+# per-access-point beacon freshness every 2s. Comparing how recently the
+# connected AP vs. other same-channel APs were heard separates "AP went
+# silent" from "our radio went deaf" during a drop.
+set -u
+iface=${1:-$(iw dev | awk '$1 == "Interface" { print $2; exit }')}
+[[ -n $iface ]] || { echo "usage: wifimon [interface]: no wireless interface found" >&2; exit 1; }
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/wifimon
+mkdir -p "$dir"
+gw=$(ip route show default dev "$iface" | awk '{print $3; exit}')
+ping -D -O -i 1 "$gw"   >> "$dir/gw.log"  2>&1 &
+ping -D -O -i 1 1.1.1.1 >> "$dir/wan.log" 2>&1 &
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
+freq=
+while sleep 2; do
+  # remember the channel so we still watch it while disconnected
+  f=$(iw dev "$iface" link | awk '/freq:/{print $2}'); freq=${f:-$freq}
+  radio=$(iw dev "$iface" station dump | awk -F'\t' '
+    /signal:/&&!s{s=$3} /tx bitrate/{t=$3} /beacon loss/{b=$3} /tx failed/{f=$3}
+    END{printf "sig=%s tx=%s beacon_loss=%s tx_failed=%s", s,t,b,f}')
+  # last-seen age (ms) of every BSS on our current frequency, strongest first
+  seen=$(iw dev "$iface" scan dump 2>/dev/null | awk -v f="$freq" '
+    /^BSS/{b=substr($2,1,17)} /freq:/{fq=$2} /signal:/{s=$2} /last seen:/{l=$3}
+    /SSID:/ && fq==f {printf "%s:%s:%sms ", b, s, l}')
+  printf '%s %s | heard: %s\n' "$(date +%s)" "$radio" "$seen" >> "$dir/radio.log"
+done

@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Make amdgpu drive the HKC S2741LM at 8 bits per color instead of 10.
+#
+# The panel's EDID reports 10 bpc, and niri leaves the connector's "max bpc" at
+# the driver default, so amdgpu sends 10 bpc. 3840x2160@60 (594 MHz) at 10 bpc
+# needs 17.82 Gbps, just over the 17.28 Gbps a 4-lane HBR2 link carries, so the
+# link has to train at HBR3, which is the rate that keeps failing on the
+# Radeon 610M's board port. At 8 bpc it needs 14.26 Gbps and fits HBR2.
+# niri composites in 8 bpc, so nothing visible is lost.
+#
+# firmware/edid/hkc-s2741lm-8bpc.bin is the panel's own EDID with only byte 20
+# (bit depth 10 -> 8) and the base block checksum changed. It is loaded with
+# drm.edid_firmware, which needs the file in the initramfs because the kms hook
+# loads amdgpu there.
+#
+# Connector names are numbered across both GPUs in probe order (the R9700 has
+# DP-1..DP-3, the 610M DP-4..DP-6). If the HKC moves to another port or GPU,
+# run `uninstall`.
+#
+#   sudo bin/hkc-8bpc-edid install    persist: firmware, initramfs, boot option
+#   sudo bin/hkc-8bpc-edid live       apply now through debugfs, no reboot
+#   sudo bin/hkc-8bpc-edid status     show the EDID bpc and trained link
+#   sudo bin/hkc-8bpc-edid uninstall  undo `install`
+
+connector=DP-4
+name=hkc-s2741lm-8bpc.bin
+dotfiles_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source_edid="$dotfiles_root/firmware/edid/$name"
+firmware=/usr/lib/firmware/edid/$name
+param="drm.edid_firmware=$connector:edid/$name"
+dropin=/etc/mkinitcpio.conf.d/hkc-8bpc-edid.conf
+sdboot_conf=/etc/sdboot-manage.conf
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+(( EUID == 0 )) || die "run with sudo"
+
+connector_debugfs() {
+  local sysfs card pci dir
+  sysfs=$(compgen -G "/sys/class/drm/card*-$connector") || die "no $connector connector"
+  # $sysfs/device is the card; the card's own device link is the GPU.
+  card=$(basename "$(readlink -f "$sysfs/device")")
+  pci=$(basename "$(readlink -f "$sysfs/device/device")")
+  # Newer kernels name the debugfs dir after the device, older ones the minor.
+  for dir in "/sys/kernel/debug/dri/$pci/$connector" "/sys/kernel/debug/dri/${card#card}/$connector"; do
+    [[ -d $dir ]] && { printf '%s\n' "$dir"; return; }
+  done
+  die "no debugfs dir for $connector under /sys/kernel/debug/dri (is debugfs mounted?)"
+}
+
+install_edid() {
+  [[ -f $source_edid ]] || die "missing $source_edid"
+  install -Dm644 "$source_edid" "$firmware"
+  printf 'FILES+=(%s)\n' "$firmware" > "$dropin"
+
+  if ! grep -q "^LINUX_OPTIONS=.*${param}" "$sdboot_conf"; then
+    sed -i -E "s|^(LINUX_OPTIONS=\"[^\"]*)\"|\1 ${param}\"|" "$sdboot_conf"
+  fi
+  grep -q "^LINUX_OPTIONS=.*${param}" "$sdboot_conf" || die "could not add $param to $sdboot_conf"
+
+  mkinitcpio -P
+  sdboot-manage gen
+  echo "Installed. It takes effect on the next boot; run 'live' to apply it now."
+}
+
+uninstall_edid() {
+  sed -i -E "s| ?${param}||" "$sdboot_conf"
+  rm -f "$dropin" "$firmware"
+  mkinitcpio -P
+  sdboot-manage gen
+  # Drop a `live` override too, so this boot doesn't keep the 8 bpc EDID.
+  local dir
+  if dir=$(connector_debugfs 2>/dev/null); then
+    echo reset > "$dir/edid_override"
+  fi
+  echo "Removed. Reboot to go back to the panel's own EDID; until then the kernel"
+  echo "may still use the 8 bpc copy it already loaded."
+}
+
+live_edid() {
+  local dir
+  dir=$(connector_debugfs)
+  cat "$source_edid" > "$dir/edid_override"
+  echo 1 > "$dir/trigger_hotplug"
+  cat <<EOF
+Override loaded on $connector. The bit depth changes at the next modeset; to
+get one without turning the output off, switch modes and back as your user:
+
+  niri msg output $connector mode 3840x2160@59.940 && sleep 2 && niri msg output $connector mode 3840x2160@60.000
+
+Then check with: sudo $0 status
+EOF
+}
+
+status_edid() {
+  local sysfs dir
+  sysfs=$(compgen -G "/sys/class/drm/card*-$connector") || die "no $connector connector"
+  printf 'EDID: '
+  edid-decode "$sysfs/edid" | sed -n 's/^ *\(Bits per primary color channel.*\)/\1/p'
+  printf 'Boot option: '
+  grep -o "drm.edid_firmware=[^ ]*" /proc/cmdline || echo "(not in this boot)"
+  dir=$(connector_debugfs)
+  # Link rate is in units of 0.27 Gbps: 0x06 RBR, 0x0a HBR, 0x14 HBR2, 0x1e HBR3.
+  echo "Link ($dir/link_settings):"
+  sed 's/^/  /' "$dir/link_settings"
+}
+
+case "${1:-}" in
+  install) install_edid ;;
+  uninstall) uninstall_edid ;;
+  live) live_edid ;;
+  status) status_edid ;;
+  *) die "usage: sudo $0 install|live|status|uninstall" ;;
+esac

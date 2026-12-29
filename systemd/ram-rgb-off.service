@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep DRAM RGB lighting off (at login and after resume)
+
+[Service]
+ExecStart=%h/.local/bin/ram-rgb-off
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

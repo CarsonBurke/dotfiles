@@ -1,0 +1,49 @@
+#!/bin/sh
+# Launch the Beyond All Reason AppImage with its Recoil engine as a native
+# Wayland client rendering on the largest-VRAM Mesa GPU. The engine inherits
+# this environment from the Electron launcher.
+set -eu
+
+appimage="$HOME/AppImages/beyondallreason.appimage"
+
+# SDL2 (and sdl2-compat) defaults to X11, so the engine would run under
+# XWayland. Native Wayland renders at full output resolution under fractional
+# scaling.
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+fi
+
+# Mesa renders on the GPU that drives the displays unless DRI_PRIME says
+# otherwise. When the monitors hang off an iGPU, that leaves the discrete card
+# idle, so pick the Mesa-driven card with the most VRAM explicitly.
+if [ -z "${DRI_PRIME:-}" ]; then
+  best= best_vram=0
+  for dev in /sys/class/drm/card[0-9]*/device; do
+    [ -r "$dev/mem_info_vram_total" ] || continue
+    vram=$(cat "$dev/mem_info_vram_total")
+    if [ "$vram" -gt "$best_vram" ]; then
+      best_vram=$vram
+      best=$(basename "$(readlink -f "$dev")")
+    fi
+  done
+  # DRI_PRIME takes the PCI address with ':' and '.' replaced by '_'.
+  [ -n "$best" ] && export DRI_PRIME="pci-$(printf %s "$best" | tr ':.' '__')"
+fi
+
+# NVIDIA PRIME offload variables are host-specific. On a machine without the
+# NVIDIA driver they only misdirect GLX/Vulkan loaders, so drop them.
+if [ ! -e /proc/driver/nvidia ]; then
+  unset __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME __VK_LAYER_NV_optimus
+fi
+
+# radeonsi on RDNA4 (gfx1201, Mesa 26.3.1) hangs the gfx ring under the engine.
+# The hung IB was texture uploads plus mipmap generation into DCC-compressed
+# render targets, so render without DCC. Set AMD_DEBUG yourself to override.
+export AMD_DEBUG="${AMD_DEBUG-nodcc}"
+
+set -- --no-sandbox --ozone-platform-hint=auto "$@"
+export DESKTOPINTEGRATION=1
+if command -v gamemoderun >/dev/null 2>&1; then
+  exec gamemoderun "$appimage" "$@"
+fi
+exec "$appimage" "$@"
