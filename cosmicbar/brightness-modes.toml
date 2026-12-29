@@ -1,17 +1,24 @@
 # Brightness modes, edited from cosmicbar's brightness popup. Hand edits are
-# picked up by `cosmicbar reload`. Levels are percent per display, keyed by
-# connector (or backlight device).
+# picked up by `cosmicbar reload`. Levels are percent per display, keyed by the
+# monitor's EDID `MFG:MODEL:SERIAL` (or connector, or backlight device).
 
 [[mode]]
 name = "night"
 
 [mode.levels]
-DP-1 = 25
-HDMI-A-1 = 21
+"HKC:S2741LM:0000000000001" = 25
+"SAM:U32R59x:HNAX101834" = 21
 
 [[mode]]
 name = "day"
 
 [mode.levels]
-DP-1 = 52
-HDMI-A-1 = 57
+"HKC:S2741LM:0000000000001" = 52
+"SAM:U32R59x:HNAX101834" = 57
+
+[[mode]]
+name = "dark"
+
+[mode.levels]
+"HKC:S2741LM:0000000000001" = 0
+"SAM:U32R59x:HNAX101834" = 0
