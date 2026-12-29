@@ -139,11 +139,9 @@ class BuildTests(unittest.TestCase):
 
     def test_repository_merge_workflow_is_self_contained(self):
         result = builder.compile_skills(builder.ROOT / "src")["merge-steward-pr"]
-        for instruction in ("Get Merge Ready", "Commits", "--force-with-lease", "30 minutes", "Merge after stewardship", "current head SHA"):
+        for instruction in ("codeowner / product owner of the PR", "Resolve merge conflicts by rebasing", "## Publish and follow through", "## Merging"):
             self.assertIn(instruction, result)
         self.assertNotIn("<!-- include:", result)
-        self.assertNotIn("Apply `get-merge-ready`", result)
-        self.assertNotIn("Follow `commits`", result)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 ---
 name: writing-copy
-description: Use when writing prose that people will read outside this conversation, such as docs, READMEs, commit messages, PR descriptions, release notes, announcements, posts, UI text, or marketing copy.
+description: Use liberally for your writing that people will read outside this conversation, such as docs, READMEs, commit messages, PR descriptions, release notes, announcements, posts, UI text, or marketing copy.
 ---
 
 # Writing Copy
