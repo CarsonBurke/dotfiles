@@ -6,8 +6,8 @@
 name = "night"
 
 [mode.levels]
-"HKC:S2741LM:0000000000001" = 25
-"SAM:U32R59x:HNAX101834" = 21
+"HKC:S2741LM:0000000000001" = 18
+"SAM:U32R59x:HNAX101834" = 19
 
 [[mode]]
 name = "day"
